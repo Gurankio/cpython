@@ -684,6 +684,12 @@ class TestOptionalsNargsZeroOrMore(ParserTestCase):
         ('-y', NS(x=None, y=[])),
         ('-y a', NS(x=None, y=['a'])),
         ('-y a b', NS(x=None, y=['a', 'b'])),
+
+        # additional tests, no new behavior here
+        ('-x -y a', NS(x=[], y=['a'])),
+        ('-x a -y b c d', NS(x=['a'], y=['b', 'c', 'd'])),
+        ('-x a b c -y d', NS(x=['a', 'b', 'c'], y=['d'])),
+        ('-y a -x b', NS(x=['b'], y=['a'])),
     ]
 
 
@@ -1166,6 +1172,18 @@ class TestPositionalsNargsZeroOrMoreDefault(ParserTestCase):
     ]
 
 
+class TestPositionalsNargsZeroOrMoreZeroOrMore(ParserTestCase):
+    """Test two Positionals that specify unlimited nargs"""
+
+    argument_signatures = [Sig('foo', nargs='*'), Sig('bar', nargs='*')]
+    failures = ['-x']
+    successes = [
+        ('', NS(foo=[], bar=[])),
+        ('a', NS(foo=['a'], bar=[])),
+        ('a b', NS(foo=['a', 'b'], bar=[])),
+        ('a -- b', NS(foo=['a'], bar=['b'])),
+    ]
+
 class TestPositionalsNargsOneOrMore(ParserTestCase):
     """Test a Positional that specifies one or more nargs"""
 
@@ -1176,6 +1194,20 @@ class TestPositionalsNargsOneOrMore(ParserTestCase):
         ('a b', NS(foo=['a', 'b'])),
     ]
 
+
+class TestPositionalsNargsOneOrMoreOneOrMore(ParserTestCase):
+    """Test two Positionals that specifies ne or more nargs"""
+
+    argument_signatures = [Sig('foo', nargs='+'), Sig('bar', nargs='+')]
+    failures = ['', 'a', '-x', '-- -- a b']
+    successes = [
+        ('a b', NS(foo=['a'], bar=['b'])),
+        ('-- a b', NS(foo=['a'], bar=['b'])),
+        ('a -- b', NS(foo=['a'], bar=['b'])),
+        ('a b c', NS(foo=['a', 'b'], bar=['c'])),
+        ('a -- b c', NS(foo=['a'], bar=['b', 'c'])),
+        ('a b c -- 0 1 2', NS(foo=['a', 'b', 'c'], bar=['0', '1', '2'])),
+    ]
 
 class TestPositionalsNargsOptional(ParserTestCase):
     """Tests an Optional Positional"""
@@ -2616,7 +2648,7 @@ class TestAddSubparsers(TestCase):
             NS(foo=False, bar=0.5, w=7, x='b'),
         )
         self.assertEqual(
-            self.parser.parse_args('0.25 --foo 2 -y 2 3j -- -1j'.split()),
+            self.parser.parse_args('0.25 --foo 2 -y 2 3j -1j'.split()),
             NS(foo=True, bar=0.25, y='2', z=[3j, -1j]),
         )
         self.assertEqual(
@@ -6521,6 +6553,17 @@ class TestDoubleDash(TestCase):
         self.assertEqual(NS(foo='a', bar=['b', 'c']), args)
         args = parser.parse_args(['a', 'b', '--foo', 'c'])
         self.assertEqual(NS(foo='c', bar=['a', 'b']), args)
+
+        self.assertRaisesRegex(
+            argparse.ArgumentError,
+            'unrecognized arguments: b --foo c',
+            parser.parse_args, ['a', '--', 'b', '--foo', 'c'])
+        self.assertRaisesRegex(
+            argparse.ArgumentError,
+            'unrecognized arguments: b -- c --foo d',
+            parser.parse_args, ['a', '--', 'b', '--', 'c', '--foo', 'd'])
+
+        parser.double_dash_stops = False
         args = parser.parse_args(['a', '--', 'b', '--foo', 'c'])
         self.assertEqual(NS(foo=None, bar=['a', 'b', '--foo', 'c']), args)
         args = parser.parse_args(['a', '--', 'b', '--', 'c', '--foo', 'd'])
@@ -6543,11 +6586,19 @@ class TestDoubleDash(TestCase):
         self.assertEqual(NS(foo=['a', 'b'], bar=['c', 'd']), args)
         args = parser.parse_args(['a', 'b', '--foo', 'c', 'd'])
         self.assertEqual(NS(foo=['c', 'd'], bar=['a', 'b']), args)
+
+
+        self.assertRaisesRegex(
+            argparse.ArgumentError,
+            'unrecognized arguments',
+            parser.parse_args, ['a', '--', 'b', '--foo', 'c', 'd'])
+
+        parser.double_dash_stops = False
         args = parser.parse_args(['a', '--', 'b', '--foo', 'c', 'd'])
         self.assertEqual(NS(foo=None, bar=['a', 'b', '--foo', 'c', 'd']), args)
         args, argv = parser.parse_known_args(['a', 'b', '--foo', 'c', '--', 'd'])
         self.assertEqual(NS(foo=['c'], bar=['a', 'b']), args)
-        self.assertEqual(argv, ['--', 'd'])
+        self.assertEqual(argv, ['d'])
 
     def test_multiple_double_dashes(self):
         parser = argparse.ArgumentParser(exit_on_error=False)
@@ -6558,6 +6609,21 @@ class TestDoubleDash(TestCase):
         self.assertEqual(NS(foo='a', bar=['b', 'c']), args)
         args = parser.parse_args(['a', '--', 'b', 'c'])
         self.assertEqual(NS(foo='a', bar=['b', 'c']), args)
+
+        self.assertRaisesRegex(
+            argparse.ArgumentError,
+            'unrecognized arguments',
+            parser.parse_args, ['a', 'b', '--', 'c'])
+        self.assertRaisesRegex(
+            argparse.ArgumentError,
+            'unrecognized arguments',
+            parser.parse_args, ['a', '--', 'b', '--', 'c'])
+        self.assertRaisesRegex(
+            argparse.ArgumentError,
+            'unrecognized arguments: b c',
+            parser.parse_args, ['--', '--', 'a', '--', 'b', 'c'])
+
+        parser.double_dash_stops = False
         args = parser.parse_args(['a', 'b', '--', 'c'])
         self.assertEqual(NS(foo='a', bar=['b', 'c']), args)
         args = parser.parse_args(['a', '--', 'b', '--', 'c'])
@@ -6595,21 +6661,32 @@ class TestDoubleDash(TestCase):
 
         args = parser.parse_args(['x', 'run', 'a', 'b', '-f', 'c'])
         self.assertEqual(NS(foo='x', f='c', bar=['a', 'b']), args)
-        args = parser.parse_args(['x', 'run', 'a', 'b', '--', '-f', 'c'])
-        self.assertEqual(NS(foo='x', f=None, bar=['a', 'b', '-f', 'c']), args)
-        args = parser.parse_args(['x', 'run', 'a', '--', 'b', '-f', 'c'])
-        self.assertEqual(NS(foo='x', f=None, bar=['a', 'b', '-f', 'c']), args)
+
+        self.assertRaisesRegex(argparse.ArgumentError,
+                               "unrecognized arguments: -f c",
+                               parser.parse_args, ['x', 'run', 'a', 'b', '--', '-f', 'c'])
+
+        self.assertRaisesRegex(argparse.ArgumentError,
+                               "unrecognized arguments: b -f c",
+                               parser.parse_args, ['x', 'run', 'a', '--', 'b', '-f', 'c'])
+
         args = parser.parse_args(['x', 'run', '--', 'a', 'b', '-f', 'c'])
         self.assertEqual(NS(foo='x', f=None, bar=['a', 'b', '-f', 'c']), args)
         args = parser.parse_args(['x', '--', 'run', 'a', 'b', '-f', 'c'])
         self.assertEqual(NS(foo='x', f='c', bar=['a', 'b']), args)
         args = parser.parse_args(['--', 'x', 'run', 'a', 'b', '-f', 'c'])
         self.assertEqual(NS(foo='x', f='c', bar=['a', 'b']), args)
-        args = parser.parse_args(['x', 'run', '--', 'a', '--', 'b'])
-        self.assertEqual(NS(foo='x', f=None, bar=['a', '--', 'b']), args)
-        args = parser.parse_args(['x', '--', 'run', '--', 'a', '--', 'b'])
-        self.assertEqual(NS(foo='x', f=None, bar=['a', '--', 'b']), args)
-        self.assertRaisesRegex(argparse.ArgumentError,
+
+        self.assertRaisesRegex(
+            argparse.ArgumentError,
+            "unrecognized arguments: b",
+            parser.parse_args, ['x', 'run', '--', 'a', '--', 'b'])
+        self.assertRaisesRegex(
+            argparse.ArgumentError,
+            "unrecognized arguments: b",
+            parser.parse_args, ['x', '--', 'run', '--', 'a', '--', 'b'])
+        self.assertRaisesRegex(
+            argparse.ArgumentError,
             "invalid choice: '--'",
             parser.parse_args, ['--', 'x', '--', 'run', 'a', 'b'])
 
@@ -6626,6 +6703,34 @@ class TestDoubleDash(TestCase):
         self.assertRaisesRegex(argparse.ArgumentError,
             "invalid choice: '--'",
             parser.parse_args, ['--foo', 'x', '--', '--', 'run', 'a', 'b'])
+
+
+class TestMixedNargsDoubleDash(ParserTestCase):
+    """TODO"""
+
+    argument_signatures = [
+        Sig('-x', nargs='*'),
+        Sig('-y', nargs='*'),
+        Sig('foo'),
+    ]
+    failures = [
+        '', '-x', '-y',
+        '-x a b c -- -y d -- 0',  # the first '--' is not ok as we follow it with an optional
+        '0 -x a -- -y b',  # same as above, having a positional before optionals is fine thought
+    ]
+    successes = [
+        ('-x a -- 0', NS(x=['a'], y=None, foo='0')),
+        ('-x a -- --', NS(x=['a'], y=None, foo='--')),
+        ('-x -y a -- 0', NS(x=[], y=['a'], foo='0')),
+        ('-x a -y b c d -- 0', NS(x=['a'], y=['b', 'c', 'd'], foo='0')),
+        ('-y a -x b -- 0', NS(x=['b'], y=['a'], foo='0')),
+
+        ('0 -x a', NS(x=['a'], y=None, foo='0')),
+        ('0 -x a -y b', NS(x=['a'], y=['b'], foo='0')),
+
+        # allow trailing double dash
+        ('0 -x a -y b --', NS(x=['a'], y=['b'], foo='0')),
+    ]
 
 
 # ===========================

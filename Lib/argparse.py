@@ -1924,6 +1924,7 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
                  *,
                  suggest_on_error=True,
                  color=True,
+                 double_dash_stops=True,
                  ):
         superinit = super(ArgumentParser, self).__init__
         superinit(description=description,
@@ -1941,6 +1942,7 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
         self.exit_on_error = exit_on_error
         self.suggest_on_error = suggest_on_error
         self.color = color
+        self.double_dash_stops = double_dash_stops
 
         # Cached formatter for validation (avoids repeated _set_color calls)
         self._cached_formatter = None
@@ -2127,7 +2129,10 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
             if arg_string == '--':
                 arg_string_pattern_parts.append('-')
                 for arg_string in arg_strings_iter:
-                    arg_string_pattern_parts.append('A')
+                    if self.double_dash_stops and arg_string == '--':
+                        arg_string_pattern_parts.append('=')
+                    else:
+                        arg_string_pattern_parts.append('A')
 
             # otherwise, add the arg to the arg strings
             # and note the index if it was an option
@@ -2345,6 +2350,10 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
         if not intermixed:
             # consume any positionals following the last Optional
             stop_index = consume_positionals(start_index)
+
+            # consume a trailing double dash
+            if stop_index < len(arg_strings_pattern) and arg_strings_pattern[stop_index] == '-':
+                stop_index += 1
 
             # if we didn't consume all the argument strings, there were extras
             extras.extend(arg_strings[stop_index:])
@@ -2575,19 +2584,31 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
 
         # the default (None) is assumed to be a single argument
         if nargs is None:
-            nargs_pattern = '([A])' if option else '(-*A-*)'
+            nargs_pattern = '(A)' if option else '(-?[A=]-?)'
 
         # allow zero or one arguments
         elif nargs == OPTIONAL:
-            nargs_pattern = '(A?)' if option else '(-*A?-*)'
+            nargs_pattern = '(A?)' if option else '(-?[A=]?-?)'
 
         # allow zero or more arguments
         elif nargs == ZERO_OR_MORE:
-            nargs_pattern = '(A*)' if option else '(-*[A-]*)'
+            if option:
+                nargs_pattern = '(A*)'
+            else:
+                if not self.double_dash_stops:
+                    nargs_pattern = '(-*[A-]*)'
+                else:
+                    nargs_pattern = '(-?A*[-=]?)'
 
         # allow one or more arguments
         elif nargs == ONE_OR_MORE:
-            nargs_pattern = '(A+)' if option else '(-*A[A-]*)'
+            if option:
+                nargs_pattern = '(A+)'
+            else:
+                if not self.double_dash_stops:
+                    nargs_pattern = '(-*A[A-]*)'
+                else:
+                    nargs_pattern = '(-?A+[-=]?)'
 
         # allow any number of options or arguments
         elif nargs == REMAINDER:
@@ -2595,7 +2616,7 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
 
         # allow one argument followed by any number of options or arguments
         elif nargs == PARSER:
-            nargs_pattern = '(A[AO]*)' if option else '(-*A[-AO]*)'
+            nargs_pattern = '(A[AO]*)' if option else '(-?[A=][-=AO]*)'
 
         # suppress action, like nargs=0
         elif nargs == SUPPRESS:
